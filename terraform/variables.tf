@@ -79,3 +79,33 @@ variable "top_k" {
   type        = number
   default     = 8
 }
+
+variable "max_files_per_user" {
+  description = "Hard cap on files indexed per self-service user, independent of the existing per-file caps. Bounds worst-case cost from any single new sign-up."
+  type        = number
+  default     = 300
+}
+
+variable "max_chunks_per_user" {
+  description = "Hard cap on total embedded chunks per self-service user's whole index."
+  type        = number
+  default     = 2000
+}
+
+variable "session_token_ttl_seconds" {
+  description = "How long a session token issued after Google login stays valid before the user must re-authenticate."
+  type        = number
+  default     = 86400
+}
+
+variable "oauth_redirect_uri" {
+  description = "The oauth-callback Lambda's own Function URL, registered as the authorized redirect URI in Google Cloud. Unknown until after first deploy - leave blank initially, then set and re-apply once known."
+  type        = string
+  default     = ""
+}
+
+variable "chat_page_url" {
+  description = "Where the browser gets redirected after login (the chat page). Must be http(s), not file:// - serve it via a local static server for testing."
+  type        = string
+  default     = "http://localhost:8000/chat.html"
+}

@@ -31,3 +31,15 @@ output "ssm_prefix" {
   value       = local.ssm_prefix
   description = "Base path under which to store the OAuth client and each account's refresh token."
 }
+
+output "users_table_name" {
+  value = aws_dynamodb_table.users.name
+}
+
+output "oauth_callback_url" {
+  value = aws_lambda_function_url.oauth_callback.function_url
+}
+
+output "session_function_url" {
+  value = aws_lambda_function_url.session.function_url
+}

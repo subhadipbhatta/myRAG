@@ -32,6 +32,7 @@ logger.setLevel(logging.INFO)
 RAW_BUCKET = os.environ["RAW_BUCKET"]
 PROCESS_QUEUE_URL = os.environ["PROCESS_QUEUE_URL"]
 STATE_TABLE = os.environ["STATE_TABLE"]
+USERS_TABLE = os.environ["USERS_TABLE"]
 SSM_PREFIX = os.environ["SSM_PREFIX"]
 ACCOUNT_IDS = [a.strip() for a in os.environ["ACCOUNT_IDS"].split(",") if a.strip()]
 
@@ -40,6 +41,7 @@ s3 = boto3.client("s3")
 sqs = boto3.client("sqs")
 dynamodb = boto3.resource("dynamodb")
 table = dynamodb.Table(STATE_TABLE)
+users_table = dynamodb.Table(USERS_TABLE)
 
 DRIVE_FIELDS = "id,name,mimeType,modifiedTime,md5Checksum,webViewLink,trashed,parents,size"
 GOOGLE_EXPORTS = {
@@ -84,6 +86,91 @@ def _drive_client(account_id):
         scopes=["https://www.googleapis.com/auth/drive.readonly"],
     )
     return build("drive", "v3", credentials=creds, cache_discovery=False)
+
+
+def _drive_client_web(refresh_token):
+    """Same idea as _drive_client, but for self-service users: the refresh
+    token was issued via the Web OAuth client (from the browser consent
+    flow), not the Desktop client used for the fixed accounts above - Google
+    refresh tokens are only valid with the client that issued them."""
+    client_id = _get_ssm(f"{SSM_PREFIX}/oauth-web/client_id")
+    client_secret = _get_ssm(f"{SSM_PREFIX}/oauth-web/client_secret")
+    creds = Credentials(
+        token=None,
+        refresh_token=refresh_token,
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=client_id,
+        client_secret=client_secret,
+        scopes=["https://www.googleapis.com/auth/drive.readonly"],
+    )
+    return build("drive", "v3", credentials=creds, cache_discovery=False)
+
+
+def _list_folder_recursive(drive, folder_id):
+    """Yields file metadata for every non-folder file under folder_id,
+    walking subfolders depth-first. No changes.list cursor here - on-demand
+    indexing is a one-shot action the user explicitly triggered, not a
+    recurring daily sync."""
+    stack = [folder_id]
+    while stack:
+        current = stack.pop()
+        page_token = None
+        while True:
+            resp = drive.files().list(
+                q=f"'{current}' in parents and trashed = false",
+                fields=f"nextPageToken, files({DRIVE_FIELDS})",
+                pageSize=200,
+                pageToken=page_token,
+            ).execute()
+            for f in resp.get("files", []):
+                if f.get("mimeType") == "application/vnd.google-apps.folder":
+                    stack.append(f["id"])
+                else:
+                    yield f
+            page_token = resp.get("nextPageToken")
+            if not page_token:
+                break
+
+
+def _sync_on_demand_user(user_id, root_folder_id, max_files):
+    record = users_table.get_item(Key={"user_id": user_id}).get("Item") or {}
+    refresh_token = record.get("refresh_token")
+    if not refresh_token:
+        raise RuntimeError(f"No refresh token on file for user {user_id}")
+
+    drive = _drive_client_web(refresh_token)
+    files_indexed = 0
+    capped = False
+
+    for file_meta in _list_folder_recursive(drive, root_folder_id):
+        if files_indexed >= max_files:
+            capped = True
+            logger.warning("User %s hit max_files cap (%d) - stopping listing early", user_id, max_files)
+            break
+        _handle_file(drive, user_id, file_meta)
+        files_indexed += 1
+        # Live progress update per file - lets the chat page show real
+        # movement instead of an indefinite spinner. Cheap at this scale
+        # (capped at a few hundred files per user).
+        users_table.update_item(
+            Key={"user_id": user_id},
+            UpdateExpression="SET files_indexed = :n, updated_at = :t",
+            ExpressionAttributeValues={":n": files_indexed, ":t": int(time.time())},
+        )
+
+    users_table.update_item(
+        Key={"user_id": user_id},
+        UpdateExpression="SET index_status = :s, files_indexed = :n, updated_at = :t",
+        ExpressionAttributeValues={
+            ":s": "ready_capped" if capped else "ready",
+            ":n": files_indexed,
+            ":t": int(time.time()),
+        },
+    )
+    logger.info(
+        "On-demand sync for user %s complete: %d files enqueued%s",
+        user_id, files_indexed, " (capped)" if capped else "",
+    )
 
 
 def _get_cursor(account_id):
@@ -223,6 +310,29 @@ def _sync_account(account_id):
 
 
 def lambda_handler(event, context):
+    if event.get("mode") == "on_demand":
+        user_id = event["user_id"]
+        root_folder_id = event["root_folder_id"]
+        max_files = int(event.get("max_files", 300))
+        try:
+            _sync_on_demand_user(user_id, root_folder_id, max_files)
+            return {"status": "ok", "user_id": user_id}
+        except Exception:
+            logger.exception("On-demand sync failed for user %s", user_id)
+            try:
+                users_table.update_item(
+                    Key={"user_id": user_id},
+                    UpdateExpression="SET index_status = :s, index_error = :e, updated_at = :t",
+                    ExpressionAttributeValues={
+                        ":s": "failed",
+                        ":e": "Indexing failed - check CloudWatch Logs.",
+                        ":t": int(time.time()),
+                    },
+                )
+            except Exception:
+                logger.exception("Failed to record failure status for user %s", user_id)
+            return {"status": "error", "user_id": user_id}
+
     results = {}
     for account_id in ACCOUNT_IDS:
         try:

@@ -22,3 +22,24 @@ resource "aws_dynamodb_table" "state" {
     enabled = false # cheap by default; flip on if you want extra durability
   }
 }
+
+
+# Self-service multi-tenant user records: one item per Google account that
+# has connected via the web OAuth flow (identity, refresh token, which Drive
+# folder they asked to index, and indexing status/quota counters). Distinct
+# from the sync-state table above, which still handles per-file cursors and
+# is reused as-is for these users too - keyed by the same user_id.
+resource "aws_dynamodb_table" "users" {
+  name         = "${var.project_name}-users"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "user_id"
+
+  attribute {
+    name = "user_id"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = false
+  }
+}

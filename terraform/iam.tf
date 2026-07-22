@@ -41,8 +41,14 @@ data "aws_iam_policy_document" "sync" {
     actions = ["ssm:GetParameter", "ssm:GetParameters"]
     resources = [
       "arn:aws:ssm:${local.region}:${local.account_id}:parameter${local.ssm_prefix}/oauth/*",
+      "arn:aws:ssm:${local.region}:${local.account_id}:parameter${local.ssm_prefix}/oauth-web/*",
       "arn:aws:ssm:${local.region}:${local.account_id}:parameter${local.ssm_prefix}/accounts/*",
     ]
+  }
+  statement {
+    sid       = "OnDemandUserRecords"
+    actions   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
+    resources = [aws_dynamodb_table.users.arn]
   }
   statement {
     sid       = "WriteRawFiles"

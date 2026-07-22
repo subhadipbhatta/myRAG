@@ -20,7 +20,7 @@ resource "null_resource" "sync_deps" {
       rm -rf ${path.module}/../lambdas/sync/build
       mkdir -p ${path.module}/../lambdas/sync/build
       cp ${path.module}/../lambdas/sync/handler.py ${path.module}/../lambdas/sync/build/
-      pip install -r ${path.module}/../lambdas/sync/requirements.txt \
+      python3 -m pip install --break-system-packages -r ${path.module}/../lambdas/sync/requirements.txt \
         --platform manylinux2014_x86_64 --implementation cp --python-version 3.12 \
         --only-binary=:all: --target ${path.module}/../lambdas/sync/build
     EOT
@@ -54,6 +54,7 @@ resource "aws_lambda_function" "sync" {
       RAW_BUCKET       = aws_s3_bucket.raw.bucket
       PROCESS_QUEUE_URL = aws_sqs_queue.process.id
       STATE_TABLE      = aws_dynamodb_table.state.name
+      USERS_TABLE      = aws_dynamodb_table.users.name
       SSM_PREFIX       = local.ssm_prefix
       ACCOUNT_IDS      = join(",", var.google_account_ids)
     }
@@ -74,7 +75,7 @@ resource "null_resource" "process_deps" {
       rm -rf ${path.module}/../lambdas/process/build
       mkdir -p ${path.module}/../lambdas/process/build
       cp ${path.module}/../lambdas/process/handler.py ${path.module}/../lambdas/process/build/
-      pip install -r ${path.module}/../lambdas/process/requirements.txt \
+      python3 -m pip install --break-system-packages -r ${path.module}/../lambdas/process/requirements.txt \
         --platform manylinux2014_x86_64 --implementation cp --python-version 3.12 \
         --only-binary=:all: --target ${path.module}/../lambdas/process/build
     EOT
@@ -131,7 +132,7 @@ resource "null_resource" "query_deps" {
       rm -rf ${path.module}/../lambdas/query/build
       mkdir -p ${path.module}/../lambdas/query/build
       cp ${path.module}/../lambdas/query/handler.py ${path.module}/../lambdas/query/build/
-      pip install -r ${path.module}/../lambdas/query/requirements.txt \
+      python3 -m pip install --break-system-packages -r ${path.module}/../lambdas/query/requirements.txt \
         --platform manylinux2014_x86_64 --implementation cp --python-version 3.12 \
         --only-binary=:all: --target ${path.module}/../lambdas/query/build
     EOT
@@ -169,6 +170,7 @@ resource "aws_lambda_function" "query" {
       GENERATION_MODEL_ID  = var.generation_model_id
       TOP_K                = var.top_k
       PRESIGNED_URL_EXPIRY = var.presigned_url_expiry_seconds
+      SESSION_SIGNING_KEY  = random_password.session_signing_key.result
     }
   }
 
@@ -180,5 +182,31 @@ resource "aws_lambda_function" "query" {
 # and run up your Bedrock bill. Invoke it with SigV4 (see docs/runbook.md).
 resource "aws_lambda_function_url" "query" {
   function_name      = aws_lambda_function.query.function_name
-  authorization_type = "AWS_IAM"
+  authorization_type = "NONE" # the signed session token (see handler.py) is the real auth now
+
+  cors {
+    allow_origins = ["*"]
+    allow_methods = ["POST"]
+    allow_headers = ["content-type", "x-session-token"]
+    max_age       = 300
+  }
+}
+
+resource "aws_lambda_permission" "query_url_public" {
+  statement_id           = "AllowPublicFunctionUrlInvoke"
+  action                 = "lambda:InvokeFunctionUrl"
+  function_name          = aws_lambda_function.query.function_name
+  principal              = "*"
+  function_url_auth_type = "NONE"
+}
+
+# AWS now requires this second permission (in addition to InvokeFunctionUrl
+# above) for any function URL created after October 2025 - without it,
+# requests get rejected with a 403 before the function ever executes.
+resource "aws_lambda_permission" "query_invoke_function" {
+  statement_id             = "AllowPublicInvokeFunction"
+  action                   = "lambda:InvokeFunction"
+  function_name            = aws_lambda_function.query.function_name
+  principal                = "*"
+  invoked_via_function_url = true
 }

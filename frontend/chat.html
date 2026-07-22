@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>myRAG — Chat with your Google Drive</title>
+<style>
+  :root {
+    --bg: #f5f5f7;
+    --card: #ffffff;
+    --border: #e2e2e7;
+    --text: #1d1d1f;
+    --muted: #6e6e73;
+    --accent: #2563eb;
+    --accent-dark: #1d4ed8;
+    --user-bubble: #2563eb;
+    --bot-bubble: #eef1f6;
+    --success: #16a34a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    justify-content: center;
+    padding: 40px 16px;
+  }
+  #app {
+    width: 100%;
+    max-width: 640px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 32px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+  }
+  h1 {
+    font-size: 22px;
+    margin: 0 0 8px;
+  }
+  p.subtitle {
+    color: var(--muted);
+    margin: 0 0 24px;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  button {
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    border: none;
+    border-radius: 10px;
+    padding: 12px 20px;
+    cursor: pointer;
+    background: var(--accent);
+    color: white;
+    transition: background 0.15s;
+  }
+  button:hover { background: var(--accent-dark); }
+  button:disabled { background: var(--border); color: var(--muted); cursor: not-allowed; }
+  button.secondary {
+    background: transparent;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  button.secondary:hover { background: var(--border); color: var(--text); }
+  button.link {
+    background: none;
+    color: var(--accent);
+    font-weight: 500;
+    padding: 4px 0;
+  }
+  button.link:hover { background: none; text-decoration: underline; }
+  input[type="text"] {
+    width: 100%;
+    padding: 12px 14px;
+    font-size: 15px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    font-family: inherit;
+    margin-bottom: 12px;
+  }
+  input[type="text"]:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  .error-text { color: #c0392b; font-size: 13px; margin: 8px 0 0; min-height: 16px; }
+  .center { text-align: center; }
+
+  /* indexing progress */
+  .progress-track {
+    height: 8px;
+    border-radius: 4px;
+    background: var(--border);
+    overflow: hidden;
+    margin: 20px 0 12px;
+    position: relative;
+  }
+  .progress-fill {
+    position: absolute;
+    top: 0; left: -30%;
+    width: 30%;
+    height: 100%;
+    background: var(--accent);
+    border-radius: 4px;
+    animation: indeterminate 1.4s ease-in-out infinite;
+  }
+  @keyframes indeterminate {
+    0% { left: -30%; }
+    100% { left: 100%; }
+  }
+  .progress-count { font-size: 14px; color: var(--muted); margin: 0; }
+  .success-banner {
+    background: #f0fdf4;
+    color: var(--success);
+    border: 1px solid #bbf7d0;
+    border-radius: 10px;
+    padding: 12px 16px;
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 16px;
+    text-align: center;
+  }
+
+  /* chat screen */
+  #screen-chat.card { padding: 0; overflow: hidden; }
+  .chat-header {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .chat-header .email { font-size: 13px; color: var(--muted); flex: 1; }
+  .chat-header .actions { display: flex; gap: 4px; }
+  #chat-messages {
+    height: 420px;
+    overflow-y: auto;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .msg {
+    max-width: 80%;
+    padding: 10px 14px;
+    border-radius: 14px;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .msg.user {
+    align-self: flex-end;
+    background: var(--user-bubble);
+    color: white;
+    border-bottom-right-radius: 4px;
+  }
+  .msg.bot {
+    align-self: flex-start;
+    background: var(--bot-bubble);
+    color: var(--text);
+    border-bottom-left-radius: 4px;
+  }
+  .msg.system {
+    align-self: center;
+    background: #f0fdf4;
+    color: var(--success);
+    font-weight: 600;
+    font-size: 13px;
+  }
+  .msg .sources { margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .msg .sources ul { margin: 4px 0 0; padding-left: 18px; }
+  .msg .sources a { color: var(--accent); text-decoration: none; }
+  .msg .sources a:hover { text-decoration: underline; }
+  .chat-input-row {
+    display: flex;
+    gap: 8px;
+    padding: 16px 20px;
+    border-top: 1px solid var(--border);
+  }
+  .chat-input-row input { margin-bottom: 0; flex: 1; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <section id="screen-connect" class="card center">
+    <h1>Chat with your Google Drive</h1>
+    <p class="subtitle">
+      Connect a Google account, point it at a Drive folder, and ask questions
+      about your files in plain English — answers come with links back to
+      the source documents.
+    </p>
+    <button onclick="startLogin()">Connect Google Drive</button>
+  </section>
+
+  <section id="screen-index" class="card" hidden>
+    <h1>Which Drive folder?</h1>
+    <p class="subtitle">
+      Paste a link to a Google Drive folder (or a single file) you'd like to
+      make searchable. Indexing runs in the background and may take a few
+      minutes depending on how much is in there.
+    </p>
+    <input type="text" id="drive-url-input" placeholder="https://drive.google.com/drive/folders/...">
+    <button id="index-btn" onclick="startIndexing()">Index this Drive</button>
+    <button class="secondary" onclick="logout()">Disconnect</button>
+    <p class="error-text" id="index-error"></p>
+  </section>
+
+  <section id="screen-indexing" class="card center" hidden>
+    <h1>Indexing your Drive…</h1>
+    <div class="progress-track"><div class="progress-fill"></div></div>
+    <p class="progress-count" id="progress-count">Getting started…</p>
+    <p class="subtitle">This page updates on its own — feel free to leave it open, no need to refresh.</p>
+  </section>
+
+  <section id="screen-chat" class="card" hidden>
+    <div class="chat-header">
+      <span class="email" id="chat-user-email"></span>
+      <div class="actions">
+        <button class="link" onclick="goReindex()">Re-index</button>
+        <button class="secondary" onclick="logout()">Disconnect</button>
+      </div>
+    </div>
+    <div id="chat-messages"></div>
+    <div class="chat-input-row">
+      <input type="text" id="chat-input" placeholder="Ask a question about your files…" onkeydown="if(event.key==='Enter') sendQuestion()">
+      <button onclick="sendQuestion()">Send</button>
+    </div>
+  </section>
+
+</div>
+
+<script>
+  const CONFIG = {
+    WEB_CLIENT_ID: "391165339275-tmvitbf5jnv4qss4fv2r7j249i46ijtj.apps.googleusercontent.com",
+    OAUTH_CALLBACK_URL: "https://utv4gtbcs6dubu74rsmdsuv4wy0tkqft.lambda-url.us-east-1.on.aws/",
+    SESSION_BASE_URL: "https://tbsdbymgze56v6zz3e4cvmuo6a0jjljr.lambda-url.us-east-1.on.aws",
+    QUERY_URL: "https://64avzmgwyx7meirpdznvzb7uju0lashr.lambda-url.us-east-1.on.aws/",
+  };
+
+  let justFinishedIndexing = false;
+  let statusRetries = 0;
+
+  function screen(name) {
+    ["connect", "index", "indexing", "chat"].forEach(function (s) {
+      document.getElementById("screen-" + s).hidden = (s !== name);
+    });
+  }
+
+  function getSession() {
+    return {
+      token: localStorage.getItem("session_token"),
+      email: localStorage.getItem("session_email"),
+    };
+  }
+
+  function saveSession(token, email) {
+    localStorage.setItem("session_token", token);
+    localStorage.setItem("session_email", email);
+  }
+
+  function clearSession() {
+    localStorage.removeItem("session_token");
+    localStorage.removeItem("session_email");
+  }
+
+  function startLogin() {
+    const params = new URLSearchParams({
+      client_id: CONFIG.WEB_CLIENT_ID,
+      redirect_uri: CONFIG.OAUTH_CALLBACK_URL,
+      response_type: "code",
+      scope: "openid email https://www.googleapis.com/auth/drive.readonly",
+      access_type: "offline",
+      prompt: "consent",
+    });
+    window.location.href = "https://accounts.google.com/o/oauth2/v2/auth?" + params.toString();
+  }
+
+  function handleRedirectResult() {
+    const hash = new URLSearchParams(window.location.hash.slice(1));
+    const search = new URLSearchParams(window.location.search);
+
+    if (hash.get("session")) {
+      saveSession(hash.get("session"), hash.get("email") || "");
+      history.replaceState(null, "", window.location.pathname);
+    } else if (search.get("error")) {
+      alert("Google sign-in failed: " + search.get("error"));
+      history.replaceState(null, "", window.location.pathname);
+    }
+  }
+
+  async function checkStatusAndRoute() {
+    const session = getSession();
+    if (!session.token) { screen("connect"); return; }
+
+    try {
+      const resp = await fetch(CONFIG.SESSION_BASE_URL + "/status", {
+        headers: { "x-session-token": session.token },
+      });
+
+      if (resp.status === 401) { clearSession(); screen("connect"); return; }
+
+      if (!resp.ok) {
+        // Surface real server errors instead of silently falling back to
+        // the folder-URL screen with no explanation - a 500 here previously
+        // looked identical to "not indexed yet" from the UI's point of view.
+        statusRetries += 1;
+        const body = await resp.json().catch(function () { return {}; });
+        console.error("Status check failed:", resp.status, body);
+        if (statusRetries <= 3) {
+          // transient errors get a few quiet retries before bothering the user
+          setTimeout(checkStatusAndRoute, 3000);
+          return;
+        }
+        screen("index");
+        document.getElementById("index-error").textContent =
+          "Couldn't check indexing status (server error " + resp.status + "). Try again in a moment.";
+        return;
+      }
+
+      statusRetries = 0;
+      const data = await resp.json();
+
+      if (data.status === "ready" || data.status === "ready_capped") {
+        if (justFinishedIndexing) {
+          justFinishedIndexing = false;
+          showChatWithWelcome(session.email, data.files_indexed);
+        } else {
+          screen("chat");
+          document.getElementById("chat-user-email").textContent = session.email;
+        }
+      } else if (data.status === "indexing") {
+        screen("indexing");
+        document.getElementById("progress-count").textContent =
+          data.files_indexed > 0 ? data.files_indexed + " files indexed so far…" : "Getting started…";
+        justFinishedIndexing = true;
+        setTimeout(checkStatusAndRoute, 3000);
+      } else if (data.status === "failed") {
+        screen("index");
+        document.getElementById("index-error").textContent =
+          "Last attempt failed: " + (data.error || "unknown error") + ". Try again.";
+      } else {
+        screen("index");
+      }
+    } catch (e) {
+      console.error("Status check network error:", e);
+      screen("connect");
+    }
+  }
+
+  function showChatWithWelcome(email, fileCount) {
+    screen("chat");
+    document.getElementById("chat-user-email").textContent = email;
+    document.getElementById("chat-messages").innerHTML = "";
+    const countText = fileCount ? " (" + fileCount + " files)" : "";
+    addMessage("system", "Indexing complete!" + countText + " Ask away.");
+  }
+
+  async function startIndexing() {
+    const driveUrl = document.getElementById("drive-url-input").value.trim();
+    if (!driveUrl) { alert("Paste a Google Drive folder or file link first."); return; }
+
+    const errEl = document.getElementById("index-error");
+    errEl.textContent = "";
+    const btn = document.getElementById("index-btn");
+    btn.disabled = true;
+    btn.textContent = "Starting…";
+
+    const session = getSession();
+    try {
+      const resp = await fetch(CONFIG.SESSION_BASE_URL + "/start-index", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-session-token": session.token },
+        body: JSON.stringify({ drive_url: driveUrl }),
+      });
+
+      if (resp.status === 401) { clearSession(); screen("connect"); return; }
+      if (!resp.ok) {
+        const err = await resp.json().catch(function () { return {}; });
+        errEl.textContent = err.error || ("Could not start indexing (status " + resp.status + ").");
+        return;
+      }
+
+      statusRetries = 0;
+      justFinishedIndexing = true;
+      screen("indexing");
+      document.getElementById("progress-count").textContent = "Getting started…";
+      setTimeout(checkStatusAndRoute, 3000);
+    } catch (e) {
+      errEl.textContent = "Network error reaching the indexing service — check your connection and try again.";
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Index this Drive";
+    }
+  }
+
+  function goReindex() {
+    screen("index");
+  }
+
+  function escapeHtml(s) {
+    const div = document.createElement("div");
+    div.textContent = s;
+    return div.innerHTML;
+  }
+
+  function addMessage(role, html) {
+    const list = document.getElementById("chat-messages");
+    const div = document.createElement("div");
+    div.className = "msg " + role;
+    div.innerHTML = html;
+    list.appendChild(div);
+    list.scrollTop = list.scrollHeight;
+    return div;
+  }
+
+  async function sendQuestion() {
+    const input = document.getElementById("chat-input");
+    const question = input.value.trim();
+    if (!question) return;
+    input.value = "";
+    addMessage("user", escapeHtml(question));
+    const thinkingBubble = addMessage("bot", "Thinking…");
+
+    const session = getSession();
+    try {
+      const resp = await fetch(CONFIG.QUERY_URL, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-session-token": session.token },
+        body: JSON.stringify({ question: question }),
+      });
+
+      if (resp.status === 401) {
+        thinkingBubble.remove();
+        clearSession();
+        screen("connect");
+        return;
+      }
+
+      const data = await resp.json();
+      if (!resp.ok) {
+        thinkingBubble.textContent = "Sorry — " + (data.error || "something went wrong.");
+        return;
+      }
+
+      let html = escapeHtml(data.answer).replace(/\n/g, "<br>");
+      if (data.sources && data.sources.length) {
+        html += '<div class="sources"><strong>Sources:</strong><ul>' +
+          data.sources.map(function (s) {
+            const link = s.download_url || s.web_view_link;
+            const label = escapeHtml(s.file_name || "file");
+            return link
+              ? '<li><a href="' + link + '" target="_blank" rel="noopener">' + label + "</a></li>"
+              : "<li>" + label + "</li>";
+          }).join("") +
+          "</ul></div>";
+      }
+      thinkingBubble.innerHTML = html;
+    } catch (e) {
+      thinkingBubble.textContent = "Network error — please try again.";
+    }
+  }
+
+  function logout() {
+    clearSession();
+    screen("connect");
+  }
+
+  handleRedirectResult();
+  checkStatusAndRoute();
+</script>
+</body>
+</html>

@@ -10,9 +10,13 @@ Response body: {
   ]
 }
 """
+import base64
+import hashlib
+import hmac
 import json
 import logging
 import os
+import time
 
 import boto3
 
@@ -26,6 +30,7 @@ EMBEDDING_MODEL_ID = os.environ["EMBEDDING_MODEL_ID"]
 GENERATION_MODEL_ID = os.environ["GENERATION_MODEL_ID"]
 TOP_K = int(os.environ["TOP_K"])
 PRESIGNED_URL_EXPIRY = int(os.environ["PRESIGNED_URL_EXPIRY"])
+SESSION_SIGNING_KEY = os.environ["SESSION_SIGNING_KEY"]
 
 s3 = boto3.client("s3")
 bedrock = boto3.client("bedrock-runtime")
@@ -42,7 +47,30 @@ def embed(text):
     return json.loads(resp["body"].read())["embedding"]
 
 
-def search(question_vector):
+def _verify_session_token(token):
+    try:
+        payload_b64, sig = token.split(".", 1)
+        expected_sig = hmac.new(SESSION_SIGNING_KEY.encode(), payload_b64.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected_sig):
+            return None
+        padded = payload_b64 + "=" * (-len(payload_b64) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded))
+        if payload.get("exp", 0) < time.time():
+            return None
+        return payload
+    except Exception:
+        return None
+
+
+def _authorized_user(event):
+    headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+    token = headers.get("x-session-token")
+    if not token:
+        return None
+    return _verify_session_token(token)
+
+
+def search(question_vector, user_id):
     resp = s3vectors.query_vectors(
         vectorBucketName=VECTOR_BUCKET,
         indexName=VECTOR_INDEX,
@@ -50,6 +78,12 @@ def search(question_vector):
         queryVector={"float32": question_vector},
         returnMetadata=True,
         returnDistance=True,
+        # Critical isolation boundary: without this filter, any authenticated
+        # caller's query would retrieve chunks from every indexed user, since
+        # it is all one shared vector index. account_id holds whichever
+        # identifier the file was indexed under - a fixed label for the
+        # original 5 accounts, or a Google user_id for self-service users.
+        filter={"account_id": {"$eq": user_id}},
     )
     return resp.get("vectors", [])
 
@@ -103,13 +137,17 @@ def sources_with_links(results):
 
 def lambda_handler(event, context):
     try:
+        user = _authorized_user(event)
+        if not user:
+            return _response(401, {"error": "Missing or invalid session - please reconnect your Google account."})
+
         raw_body = event.get("body", "{}") or "{}"
         body = json.loads(raw_body)
         question = (body.get("question") or "").strip()
         if not question:
             return _response(400, {"error": "Request body must include a non-empty 'question' field."})
 
-        results = search(embed(question))
+        results = search(embed(question), user["user_id"])
         answer = generate_answer(question, results)
         return _response(200, {"answer": answer, "sources": sources_with_links(results)})
     except Exception:

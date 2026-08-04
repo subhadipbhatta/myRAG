@@ -4,24 +4,55 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>myRAG — Chat with your Google Drive</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%232563eb'/%3E%3Cpath d='M16 6.5 L18.1 13.3 L25 15.5 L18.1 17.7 L16 24.5 L13.9 17.7 L7 15.5 L13.9 13.3 Z' fill='white'/%3E%3C/svg%3E">
 <style>
   :root {
     --bg: #f5f5f7;
+    --bg-accent: #eef2ff;
     --card: #ffffff;
     --border: #e2e2e7;
     --text: #1d1d1f;
     --muted: #6e6e73;
     --accent: #2563eb;
+    --accent2: #0ea5e9;
     --accent-dark: #1d4ed8;
     --user-bubble: #2563eb;
     --bot-bubble: #eef1f6;
+    --chip-bg: #eef2ff;
+    --chip-border: #dbe4ff;
     --success: #16a34a;
+    --success-bg: #f0fdf4;
+    --success-border: #bbf7d0;
+    --shadow: 0 1px 2px rgba(20,20,43,0.04), 0 8px 24px rgba(20,20,43,0.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0c10;
+      --bg-accent: #10131c;
+      --card: #16181f;
+      --border: #2a2d37;
+      --text: #f1f1f3;
+      --muted: #9a9aa2;
+      --accent: #3b82f6;
+      --accent2: #22d3ee;
+      --accent-dark: #60a5fa;
+      --user-bubble: #3b82f6;
+      --bot-bubble: #23262f;
+      --chip-bg: #1b2333;
+      --chip-border: #2c3a57;
+      --success: #4ade80;
+      --success-bg: #12251a;
+      --success-border: #1f4a2c;
+      --shadow: 0 1px 2px rgba(0,0,0,0.3), 0 8px 24px rgba(0,0,0,0.35);
+    }
   }
   * { box-sizing: border-box; }
   body {
     margin: 0;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background: var(--bg);
+    background:
+      radial-gradient(720px 360px at 50% -10%, var(--bg-accent), transparent),
+      var(--bg);
     color: var(--text);
     display: flex;
     justify-content: center;
@@ -31,12 +62,38 @@
     width: 100%;
     max-width: 640px;
   }
+  .brand {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin-bottom: 20px;
+    transition: margin 0.15s;
+  }
+  .brand.compact { margin-bottom: 12px; }
+  .brand.compact .logo-mark { width: 20px; height: 20px; }
+  .brand.compact .wordmark { font-size: 13px; }
+  .brand .wordmark {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+    color: var(--text);
+  }
+  .logo-mark { display: block; flex-shrink: 0; }
   .card {
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 16px;
     padding: 32px;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+    box-shadow: var(--shadow);
+    animation: card-in 0.25s ease-out;
+  }
+  @keyframes card-in {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .card, .msg, .progress-fill, .thinking-dots span { animation: none !important; }
   }
   h1 {
     font-size: 22px;
@@ -56,25 +113,27 @@
     border-radius: 10px;
     padding: 12px 20px;
     cursor: pointer;
-    background: var(--accent);
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
     color: white;
-    transition: background 0.15s;
+    transition: filter 0.15s, transform 0.05s;
   }
-  button:hover { background: var(--accent-dark); }
-  button:disabled { background: var(--border); color: var(--muted); cursor: not-allowed; }
+  button:hover { filter: brightness(0.94); }
+  button:active { transform: scale(0.99); }
+  button:disabled { background: var(--border); color: var(--muted); cursor: not-allowed; filter: none; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button.secondary {
     background: transparent;
     color: var(--muted);
     font-weight: 500;
   }
-  button.secondary:hover { background: var(--border); color: var(--text); }
+  button.secondary:hover { background: var(--border); color: var(--text); filter: none; }
   button.link {
     background: none;
     color: var(--accent);
     font-weight: 500;
     padding: 4px 0;
   }
-  button.link:hover { background: none; text-decoration: underline; }
+  button.link:hover { background: none; text-decoration: underline; filter: none; }
   input[type="text"] {
     width: 100%;
     padding: 12px 14px;
@@ -87,6 +146,17 @@
   input[type="text"]:focus { outline: 2px solid var(--accent); border-color: transparent; }
   .error-text { color: #c0392b; font-size: 13px; margin: 8px 0 0; min-height: 16px; }
   .center { text-align: center; }
+  .divider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 20px 0 16px;
+    color: var(--muted);
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+  }
+  .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 
   /* indexing progress */
   .progress-track {
@@ -111,30 +181,26 @@
     100% { left: 100%; }
   }
   .progress-count { font-size: 14px; color: var(--muted); margin: 0; }
-  .success-banner {
-    background: #f0fdf4;
-    color: var(--success);
-    border: 1px solid #bbf7d0;
-    border-radius: 10px;
-    padding: 12px 16px;
-    font-size: 14px;
-    font-weight: 600;
-    margin-bottom: 16px;
-    text-align: center;
-  }
 
   /* chat screen */
   #screen-chat.card { padding: 0; overflow: hidden; }
   .chat-header {
-    padding: 16px 20px;
+    padding: 14px 20px;
     border-bottom: 1px solid var(--border);
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 8px;
   }
-  .chat-header .email { font-size: 13px; color: var(--muted); flex: 1; }
-  .chat-header .actions { display: flex; gap: 4px; }
+  .chat-header .identity { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+  .chat-header .email {
+    font-size: 13px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .chat-header .actions { display: flex; gap: 4px; flex-shrink: 0; }
   #chat-messages {
     height: 420px;
     overflow-y: auto;
@@ -142,13 +208,24 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
   }
+  #chat-messages::-webkit-scrollbar { width: 8px; }
+  #chat-messages::-webkit-scrollbar-track { background: transparent; }
+  #chat-messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+  #chat-messages::-webkit-scrollbar-thumb:hover { background: var(--muted); }
   .msg {
     max-width: 80%;
     padding: 10px 14px;
     border-radius: 14px;
     font-size: 14px;
     line-height: 1.5;
+    animation: msg-in 0.2s ease-out;
+  }
+  @keyframes msg-in {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
   }
   .msg.user {
     align-self: flex-end;
@@ -164,15 +241,56 @@
   }
   .msg.system {
     align-self: center;
-    background: #f0fdf4;
+    max-width: 92%;
+    background: var(--success-bg);
     color: var(--success);
+    border: 1px solid var(--success-border);
     font-weight: 600;
     font-size: 13px;
   }
-  .msg .sources { margin-top: 10px; font-size: 12px; color: var(--muted); }
-  .msg .sources ul { margin: 4px 0 0; padding-left: 18px; }
-  .msg .sources a { color: var(--accent); text-decoration: none; }
-  .msg .sources a:hover { text-decoration: underline; }
+  .msg .sources { margin-top: 10px; }
+  .msg .sources .sources-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .msg .sources .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .msg .sources .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 220px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: var(--chip-bg);
+    border: 1px solid var(--chip-border);
+    font-size: 12px;
+    color: var(--text);
+    text-decoration: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .msg .sources a.chip:hover { border-color: var(--accent); color: var(--accent); }
+  .msg .sources .chip .chip-icon { flex-shrink: 0; opacity: 0.7; }
+
+  /* "thinking" indicator */
+  .thinking-dots { display: inline-flex; gap: 3px; align-items: center; padding: 2px 0; }
+  .thinking-dots span {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--muted);
+    animation: thinking-bounce 1.2s infinite ease-in-out;
+  }
+  .thinking-dots span:nth-child(2) { animation-delay: 0.15s; }
+  .thinking-dots span:nth-child(3) { animation-delay: 0.3s; }
+  @keyframes thinking-bounce {
+    0%, 60%, 100% { transform: translateY(0); opacity: 0.5; }
+    30% { transform: translateY(-4px); opacity: 1; }
+  }
   .chat-input-row {
     display: flex;
     gap: 8px;
@@ -185,25 +303,41 @@
 <body>
 <div id="app">
 
+  <div class="brand">
+    <svg class="logo-mark" width="28" height="28" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <rect width="32" height="32" rx="9" fill="url(#logoGrad)"/>
+      <path d="M16 6.5 L18.1 13.3 L25 15.5 L18.1 17.7 L16 24.5 L13.9 17.7 L7 15.5 L13.9 13.3 Z" fill="white"/>
+      <defs>
+        <linearGradient id="logoGrad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+          <stop style="stop-color:var(--accent)"/>
+          <stop offset="1" style="stop-color:var(--accent2)"/>
+        </linearGradient>
+      </defs>
+    </svg>
+    <span class="wordmark">myRAG</span>
+  </div>
+
   <section id="screen-connect" class="card center">
     <h1>Chat with your Google Drive</h1>
     <p class="subtitle">
-      Connect a Google account, point it at a Drive folder, and ask questions
-      about your files in plain English — answers come with links back to
-      the source documents.
+      Connect a Google account, index as much of it as you like, and ask
+      questions about your files in plain English — answers come with links
+      back to the source documents.
     </p>
     <button onclick="startLogin()">Connect Google Drive</button>
   </section>
 
   <section id="screen-index" class="card" hidden>
-    <h1>Which Drive folder?</h1>
+    <h1>What should we index?</h1>
     <p class="subtitle">
-      Paste a link to a Google Drive folder (or a single file) you'd like to
-      make searchable. Indexing runs in the background and may take a few
-      minutes depending on how much is in there.
+      Index everything in your Drive, or paste a link to a specific folder
+      (or single file) to scope it down. Indexing runs in the background and
+      may take a few minutes depending on how much is in there.
     </p>
+    <button id="index-all-btn" onclick="startIndexing(true)">Index my entire Drive</button>
+    <div class="divider">or just one folder</div>
     <input type="text" id="drive-url-input" placeholder="https://drive.google.com/drive/folders/...">
-    <button id="index-btn" onclick="startIndexing()">Index this Drive</button>
+    <button id="index-btn" onclick="startIndexing(false)">Index this folder</button>
     <button class="secondary" onclick="logout()">Disconnect</button>
     <p class="error-text" id="index-error"></p>
   </section>
@@ -217,7 +351,9 @@
 
   <section id="screen-chat" class="card" hidden>
     <div class="chat-header">
-      <span class="email" id="chat-user-email"></span>
+      <div class="identity">
+        <span class="email" id="chat-user-email"></span>
+      </div>
       <div class="actions">
         <button class="link" onclick="goReindex()">Re-index</button>
         <button class="secondary" onclick="logout()">Disconnect</button>
@@ -247,6 +383,7 @@
     ["connect", "index", "indexing", "chat"].forEach(function (s) {
       document.getElementById("screen-" + s).hidden = (s !== name);
     });
+    document.querySelector(".brand").classList.toggle("compact", name === "chat");
   }
 
   function getSession() {
@@ -326,7 +463,7 @@
       if (data.status === "ready" || data.status === "ready_capped") {
         if (justFinishedIndexing) {
           justFinishedIndexing = false;
-          showChatWithWelcome(session.email, data.files_indexed);
+          showChatWithWelcome(session.email, data.files_indexed, data.status === "ready_capped");
         } else {
           screen("chat");
           document.getElementById("chat-user-email").textContent = session.email;
@@ -350,30 +487,44 @@
     }
   }
 
-  function showChatWithWelcome(email, fileCount) {
+  function showChatWithWelcome(email, fileCount, capped) {
     screen("chat");
     document.getElementById("chat-user-email").textContent = email;
     document.getElementById("chat-messages").innerHTML = "";
     const countText = fileCount ? " (" + fileCount + " files)" : "";
-    addMessage("system", "Indexing complete!" + countText + " Ask away.");
+    if (capped) {
+      addMessage("system",
+        "Indexed as much as we could in one go" + countText + ". " +
+        "There's more left in your Drive — hit \"Re-index\" above to pick up where this left off. " +
+        "You can ask questions about what's indexed so far in the meantime.");
+    } else {
+      addMessage("system", "Indexing complete!" + countText + " Ask away.");
+    }
   }
 
-  async function startIndexing() {
+  async function startIndexing(entireDrive) {
     const driveUrl = document.getElementById("drive-url-input").value.trim();
-    if (!driveUrl) { alert("Paste a Google Drive folder or file link first."); return; }
+    if (!entireDrive && !driveUrl) {
+      alert("Paste a Google Drive folder or file link first, or choose \"Index my entire Drive\".");
+      return;
+    }
 
     const errEl = document.getElementById("index-error");
     errEl.textContent = "";
-    const btn = document.getElementById("index-btn");
-    btn.disabled = true;
-    btn.textContent = "Starting…";
+    const allBtn = document.getElementById("index-all-btn");
+    const folderBtn = document.getElementById("index-btn");
+    const activeBtn = entireDrive ? allBtn : folderBtn;
+    const originalText = activeBtn.textContent;
+    allBtn.disabled = true;
+    folderBtn.disabled = true;
+    activeBtn.textContent = "Starting…";
 
     const session = getSession();
     try {
       const resp = await fetch(CONFIG.SESSION_BASE_URL + "/start-index", {
         method: "POST",
         headers: { "content-type": "application/json", "x-session-token": session.token },
-        body: JSON.stringify({ drive_url: driveUrl }),
+        body: JSON.stringify(entireDrive ? { entire_drive: true } : { drive_url: driveUrl }),
       });
 
       if (resp.status === 401) { clearSession(); screen("connect"); return; }
@@ -391,8 +542,9 @@
     } catch (e) {
       errEl.textContent = "Network error reaching the indexing service — check your connection and try again.";
     } finally {
-      btn.disabled = false;
-      btn.textContent = "Index this Drive";
+      allBtn.disabled = false;
+      folderBtn.disabled = false;
+      activeBtn.textContent = originalText;
     }
   }
 
@@ -422,7 +574,7 @@
     if (!question) return;
     input.value = "";
     addMessage("user", escapeHtml(question));
-    const thinkingBubble = addMessage("bot", "Thinking…");
+    const thinkingBubble = addMessage("bot", '<span class="thinking-dots"><span></span><span></span><span></span></span>');
 
     const session = getSession();
     try {
@@ -447,15 +599,18 @@
 
       let html = escapeHtml(data.answer).replace(/\n/g, "<br>");
       if (data.sources && data.sources.length) {
-        html += '<div class="sources"><strong>Sources:</strong><ul>' +
+        const fileIcon = '<svg class="chip-icon" width="11" height="11" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+          '<path d="M4 1.5h5L12.5 5V13.5a1 1 0 0 1-1 1h-7.5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>' +
+          '<path d="M9 1.5V5h3.5" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+        html += '<div class="sources"><div class="sources-label">Sources</div><div class="chip-row">' +
           data.sources.map(function (s) {
             const link = s.download_url || s.web_view_link;
             const label = escapeHtml(s.file_name || "file");
-            return link
-              ? '<li><a href="' + link + '" target="_blank" rel="noopener">' + label + "</a></li>"
-              : "<li>" + label + "</li>";
+            const tag = link ? "a" : "span";
+            const attrs = link ? ' href="' + link + '" target="_blank" rel="noopener"' : "";
+            return "<" + tag + ' class="chip"' + attrs + " title=\"" + label + "\">" + fileIcon + label + "</" + tag + ">";
           }).join("") +
-          "</ul></div>";
+          "</div></div>";
       }
       thinkingBubble.innerHTML = html;
     } catch (e) {

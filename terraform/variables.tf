@@ -92,6 +92,12 @@ variable "max_chunks_per_user" {
   default     = 2000
 }
 
+variable "max_linked_accounts" {
+  description = "Max number of Google Drive accounts a single self-service user may link for combined indexing/search."
+  type        = number
+  default     = 5
+}
+
 variable "session_token_ttl_seconds" {
   description = "How long a session token issued after Google login stays valid before the user must re-authenticate."
   type        = number

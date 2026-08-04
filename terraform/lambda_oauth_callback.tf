@@ -29,6 +29,11 @@ data "aws_iam_policy_document" "oauth_callback" {
     resources = [aws_dynamodb_table.users.arn]
   }
   statement {
+    sid       = "LinkedAccounts"
+    actions   = ["dynamodb:PutItem", "dynamodb:Query"]
+    resources = [aws_dynamodb_table.linked_accounts.arn]
+  }
+  statement {
     sid       = "Logs"
     actions   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
     resources = ["arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/lambda/${var.project_name}-oauth-callback*"]
@@ -54,11 +59,13 @@ resource "aws_lambda_function" "oauth_callback" {
   environment {
     variables = {
       USERS_TABLE            = aws_dynamodb_table.users.name
+      LINKED_ACCOUNTS_TABLE  = aws_dynamodb_table.linked_accounts.name
       SSM_PREFIX             = local.ssm_prefix
       SESSION_SIGNING_KEY    = random_password.session_signing_key.result
       SESSION_TOKEN_TTL_SECS = var.session_token_ttl_seconds
       CHAT_PAGE_URL          = var.chat_page_url
       OAUTH_REDIRECT_URI     = var.oauth_redirect_uri
+      MAX_LINKED_ACCOUNTS    = var.max_linked_accounts
     }
   }
 

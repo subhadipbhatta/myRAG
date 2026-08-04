@@ -51,6 +51,11 @@ data "aws_iam_policy_document" "sync" {
     resources = [aws_dynamodb_table.users.arn]
   }
   statement {
+    sid       = "LinkedAccountsRead"
+    actions   = ["dynamodb:Query", "dynamodb:UpdateItem"]
+    resources = [aws_dynamodb_table.linked_accounts.arn]
+  }
+  statement {
     sid       = "WriteRawFiles"
     actions   = ["s3:PutObject"]
     resources = ["${aws_s3_bucket.raw.arn}/*"]
@@ -153,6 +158,11 @@ data "aws_iam_policy_document" "query" {
     sid       = "VectorIndexRead"
     actions   = ["s3vectors:QueryVectors", "s3vectors:GetVectors", "s3vectors:GetIndex"]
     resources = [aws_s3vectors_index.chunks.index_arn]
+  }
+  statement {
+    sid       = "LinkedAccountsRead"
+    actions   = ["dynamodb:Query"]
+    resources = [aws_dynamodb_table.linked_accounts.arn]
   }
   statement {
     sid       = "PresignSourceFiles"

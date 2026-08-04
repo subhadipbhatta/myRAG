@@ -51,12 +51,13 @@ resource "aws_lambda_function" "sync" {
 
   environment {
     variables = {
-      RAW_BUCKET       = aws_s3_bucket.raw.bucket
-      PROCESS_QUEUE_URL = aws_sqs_queue.process.id
-      STATE_TABLE      = aws_dynamodb_table.state.name
-      USERS_TABLE      = aws_dynamodb_table.users.name
-      SSM_PREFIX       = local.ssm_prefix
-      ACCOUNT_IDS      = join(",", var.google_account_ids)
+      RAW_BUCKET            = aws_s3_bucket.raw.bucket
+      PROCESS_QUEUE_URL     = aws_sqs_queue.process.id
+      STATE_TABLE           = aws_dynamodb_table.state.name
+      USERS_TABLE           = aws_dynamodb_table.users.name
+      LINKED_ACCOUNTS_TABLE = aws_dynamodb_table.linked_accounts.name
+      SSM_PREFIX            = local.ssm_prefix
+      ACCOUNT_IDS           = join(",", var.google_account_ids)
     }
   }
 
@@ -106,13 +107,13 @@ resource "aws_lambda_function" "process" {
 
   environment {
     variables = {
-      RAW_BUCKET          = aws_s3_bucket.raw.bucket
-      VECTOR_BUCKET       = aws_s3vectors_vector_bucket.main.vector_bucket_name
-      VECTOR_INDEX        = aws_s3vectors_index.chunks.index_name
-      STATE_TABLE         = aws_dynamodb_table.state.name
-      EMBEDDING_MODEL_ID  = var.embedding_model_id
-      EMBEDDING_DIMENSION = var.embedding_dimension
-      CHUNK_SIZE_TOKENS   = var.chunk_size_tokens
+      RAW_BUCKET           = aws_s3_bucket.raw.bucket
+      VECTOR_BUCKET        = aws_s3vectors_vector_bucket.main.vector_bucket_name
+      VECTOR_INDEX         = aws_s3vectors_index.chunks.index_name
+      STATE_TABLE          = aws_dynamodb_table.state.name
+      EMBEDDING_MODEL_ID   = var.embedding_model_id
+      EMBEDDING_DIMENSION  = var.embedding_dimension
+      CHUNK_SIZE_TOKENS    = var.chunk_size_tokens
       CHUNK_OVERLAP_TOKENS = var.chunk_overlap_tokens
     }
   }
@@ -163,14 +164,15 @@ resource "aws_lambda_function" "query" {
 
   environment {
     variables = {
-      RAW_BUCKET           = aws_s3_bucket.raw.bucket
-      VECTOR_BUCKET        = aws_s3vectors_vector_bucket.main.vector_bucket_name
-      VECTOR_INDEX         = aws_s3vectors_index.chunks.index_name
-      EMBEDDING_MODEL_ID   = var.embedding_model_id
-      GENERATION_MODEL_ID  = var.generation_model_id
-      TOP_K                = var.top_k
-      PRESIGNED_URL_EXPIRY = var.presigned_url_expiry_seconds
-      SESSION_SIGNING_KEY  = random_password.session_signing_key.result
+      RAW_BUCKET            = aws_s3_bucket.raw.bucket
+      VECTOR_BUCKET         = aws_s3vectors_vector_bucket.main.vector_bucket_name
+      VECTOR_INDEX          = aws_s3vectors_index.chunks.index_name
+      EMBEDDING_MODEL_ID    = var.embedding_model_id
+      GENERATION_MODEL_ID   = var.generation_model_id
+      TOP_K                 = var.top_k
+      PRESIGNED_URL_EXPIRY  = var.presigned_url_expiry_seconds
+      SESSION_SIGNING_KEY   = random_password.session_signing_key.result
+      LINKED_ACCOUNTS_TABLE = aws_dynamodb_table.linked_accounts.name
     }
   }
 

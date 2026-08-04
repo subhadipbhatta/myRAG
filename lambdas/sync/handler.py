@@ -21,6 +21,7 @@ import os
 import time
 
 import boto3
+from boto3.dynamodb.conditions import Key
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
@@ -33,6 +34,7 @@ RAW_BUCKET = os.environ["RAW_BUCKET"]
 PROCESS_QUEUE_URL = os.environ["PROCESS_QUEUE_URL"]
 STATE_TABLE = os.environ["STATE_TABLE"]
 USERS_TABLE = os.environ["USERS_TABLE"]
+LINKED_ACCOUNTS_TABLE = os.environ["LINKED_ACCOUNTS_TABLE"]
 SSM_PREFIX = os.environ["SSM_PREFIX"]
 ACCOUNT_IDS = [a.strip() for a in os.environ["ACCOUNT_IDS"].split(",") if a.strip()]
 
@@ -42,6 +44,7 @@ sqs = boto3.client("sqs")
 dynamodb = boto3.resource("dynamodb")
 table = dynamodb.Table(STATE_TABLE)
 users_table = dynamodb.Table(USERS_TABLE)
+linked_accounts_table = dynamodb.Table(LINKED_ACCOUNTS_TABLE)
 
 DRIVE_FIELDS = "id,name,mimeType,modifiedTime,md5Checksum,webViewLink,trashed,parents,size"
 GOOGLE_EXPORTS = {
@@ -132,44 +135,105 @@ def _list_folder_recursive(drive, folder_id):
                 break
 
 
-def _sync_on_demand_user(user_id, root_folder_id, max_files):
-    record = users_table.get_item(Key={"user_id": user_id}).get("Item") or {}
-    refresh_token = record.get("refresh_token")
-    if not refresh_token:
-        raise RuntimeError(f"No refresh token on file for user {user_id}")
-
-    drive = _drive_client_web(refresh_token)
-    files_indexed = 0
-    capped = False
-
-    for file_meta in _list_folder_recursive(drive, root_folder_id):
-        if files_indexed >= max_files:
-            capped = True
-            logger.warning("User %s hit max_files cap (%d) - stopping listing early", user_id, max_files)
+def _list_drive_flat(drive):
+    """Yields file metadata for every non-folder file visible to the account,
+    regardless of where it sits in the folder tree - used for whole-Drive
+    on-demand indexing instead of walking a single folder's subtree."""
+    page_token = None
+    while True:
+        resp = drive.files().list(
+            q="trashed = false",
+            fields=f"nextPageToken, files({DRIVE_FIELDS})",
+            pageSize=200,
+            pageToken=page_token,
+        ).execute()
+        for f in resp.get("files", []):
+            if f.get("mimeType") != "application/vnd.google-apps.folder":
+                yield f
+        page_token = resp.get("nextPageToken")
+        if not page_token:
             break
-        _handle_file(drive, user_id, file_meta)
-        files_indexed += 1
-        # Live progress update per file - lets the chat page show real
-        # movement instead of an indefinite spinner. Cheap at this scale
-        # (capped at a few hundred files per user).
-        users_table.update_item(
-            Key={"user_id": user_id},
-            UpdateExpression="SET files_indexed = :n, updated_at = :t",
-            ExpressionAttributeValues={":n": files_indexed, ":t": int(time.time())},
+
+
+def _linked_accounts(user_id):
+    resp = linked_accounts_table.query(KeyConditionExpression=Key("user_id").eq(user_id))
+    return resp.get("Items", [])
+
+
+def _sync_on_demand_user(user_id, max_files):
+    linked = _linked_accounts(user_id)
+    if not linked:
+        raise RuntimeError(f"No linked accounts on file for user {user_id}")
+
+    user_record = users_table.get_item(Key={"user_id": user_id}).get("Item") or {}
+    # Cumulative across runs *and* across all linked accounts - resumed from
+    # the last known total instead of restarting at zero, so a capped run
+    # followed by a re-index accumulates progress rather than overwriting it.
+    total_files_indexed = int(user_record.get("files_indexed") or 0)
+    any_capped = False
+
+    for linked_account in linked:
+        linked_account_id = linked_account["linked_account_id"]
+        refresh_token = linked_account.get("refresh_token")
+        if not refresh_token:
+            logger.warning("Linked account %s/%s has no refresh token - skipping", user_id, linked_account_id)
+            continue
+
+        account_id = f"{user_id}#{linked_account_id}"
+        drive = _drive_client_web(refresh_token)
+        root_folder_id = linked_account.get("root_folder_id")
+        account_files_indexed = int(linked_account.get("files_indexed") or 0)
+        new_this_account = 0
+        capped = False
+
+        file_iter = _list_folder_recursive(drive, root_folder_id) if root_folder_id else _list_drive_flat(drive)
+        for file_meta in file_iter:
+            if new_this_account >= max_files:
+                capped = True
+                any_capped = True
+                logger.warning("Account %s hit max_files cap (%d) for this run - stopping listing early", account_id, max_files)
+                break
+            # Only files actually queued (new/changed/deleted) count against
+            # the per-account, per-run cap - files already indexed from a
+            # prior run are skipped here for free, which is what lets a
+            # re-index pick up where the last capped run left off instead of
+            # re-hitting the same cap point.
+            if not _handle_file(drive, account_id, file_meta):
+                continue
+            account_files_indexed += 1
+            new_this_account += 1
+            total_files_indexed += 1
+            # Live progress update per file - lets the chat page show real
+            # movement instead of an indefinite spinner. Cheap at this scale
+            # (capped at a few hundred files per account per run).
+            linked_accounts_table.update_item(
+                Key={"user_id": user_id, "linked_account_id": linked_account_id},
+                UpdateExpression="SET files_indexed = :n",
+                ExpressionAttributeValues={":n": account_files_indexed},
+            )
+            users_table.update_item(
+                Key={"user_id": user_id},
+                UpdateExpression="SET files_indexed = :n, updated_at = :t",
+                ExpressionAttributeValues={":n": total_files_indexed, ":t": int(time.time())},
+            )
+
+        logger.info(
+            "On-demand sync for %s complete: %d new this run, %d total for this account%s",
+            account_id, new_this_account, account_files_indexed, " (capped)" if capped else "",
         )
 
     users_table.update_item(
         Key={"user_id": user_id},
         UpdateExpression="SET index_status = :s, files_indexed = :n, updated_at = :t",
         ExpressionAttributeValues={
-            ":s": "ready_capped" if capped else "ready",
-            ":n": files_indexed,
+            ":s": "ready_capped" if any_capped else "ready",
+            ":n": total_files_indexed,
             ":t": int(time.time()),
         },
     )
     logger.info(
-        "On-demand sync for user %s complete: %d files enqueued%s",
-        user_id, files_indexed, " (capped)" if capped else "",
+        "On-demand sync for user %s complete across %d linked account(s): %d total files indexed%s",
+        user_id, len(linked), total_files_indexed, " (capped)" if any_capped else "",
     )
 
 
@@ -245,26 +309,31 @@ def _is_supported(file_meta):
 
 
 def _handle_file(drive, account_id, file_meta):
+    """Returns True if this file was actually queued (new/changed content or
+    a deletion), False if it was skipped - callers that cap per-run work
+    (on-demand indexing) count only the True case, so already-indexed files
+    don't eat into the cap on a re-run."""
     file_id = file_meta["id"]
     if file_meta.get("trashed"):
         _queue_message(account_id, file_meta, s3_key=None, deleted=True)
-        return
+        return True
     if file_meta.get("mimeType") in SKIP_MIME_TYPES:
-        return
+        return False
     if not _is_supported(file_meta):
-        return
+        return False
     if _already_current(account_id, file_meta):
-        return
+        return False
 
     try:
         content, content_type = _download_file(drive, file_id, file_meta.get("mimeType"))
     except Exception:
         logger.exception("Failed to download file %s for account %s", file_id, account_id)
-        return
+        return False
 
     s3_key = f"{account_id}/{file_id}"
     s3.put_object(Bucket=RAW_BUCKET, Key=s3_key, Body=content, ContentType=content_type)
     _queue_message(account_id, file_meta, s3_key=s3_key, deleted=False, content_type=content_type)
+    return True
 
 
 def _sync_account(account_id):
@@ -312,10 +381,9 @@ def _sync_account(account_id):
 def lambda_handler(event, context):
     if event.get("mode") == "on_demand":
         user_id = event["user_id"]
-        root_folder_id = event["root_folder_id"]
         max_files = int(event.get("max_files", 300))
         try:
-            _sync_on_demand_user(user_id, root_folder_id, max_files)
+            _sync_on_demand_user(user_id, max_files)
             return {"status": "ok", "user_id": user_id}
         except Exception:
             logger.exception("On-demand sync failed for user %s", user_id)

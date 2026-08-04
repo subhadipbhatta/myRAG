@@ -19,6 +19,7 @@ import os
 import time
 
 import boto3
+from boto3.dynamodb.conditions import Key
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -31,10 +32,13 @@ GENERATION_MODEL_ID = os.environ["GENERATION_MODEL_ID"]
 TOP_K = int(os.environ["TOP_K"])
 PRESIGNED_URL_EXPIRY = int(os.environ["PRESIGNED_URL_EXPIRY"])
 SESSION_SIGNING_KEY = os.environ["SESSION_SIGNING_KEY"]
+LINKED_ACCOUNTS_TABLE = os.environ["LINKED_ACCOUNTS_TABLE"]
 
 s3 = boto3.client("s3")
 bedrock = boto3.client("bedrock-runtime")
 s3vectors = boto3.client("s3vectors")
+dynamodb = boto3.resource("dynamodb")
+linked_accounts_table = dynamodb.Table(LINKED_ACCOUNTS_TABLE)
 
 
 def embed(text):
@@ -70,7 +74,22 @@ def _authorized_user(event):
     return _verify_session_token(token)
 
 
+def _linked_account_ids(user_id):
+    resp = linked_accounts_table.query(KeyConditionExpression=Key("user_id").eq(user_id))
+    return [f"{user_id}#{item['linked_account_id']}" for item in resp.get("Items", [])]
+
+
 def search(question_vector, user_id):
+    # Critical isolation boundary: without this filter, any authenticated
+    # caller's query would retrieve chunks from every indexed user, since it
+    # is all one shared vector index. account_id holds whichever identifier
+    # the file was indexed under - a fixed label for the original 5
+    # accounts, or "<user_id>#<linked_account_id>" for self-service users, so
+    # a query fans out across every Drive account this person has linked.
+    account_ids = _linked_account_ids(user_id)
+    if not account_ids:
+        return []
+
     resp = s3vectors.query_vectors(
         vectorBucketName=VECTOR_BUCKET,
         indexName=VECTOR_INDEX,
@@ -78,12 +97,7 @@ def search(question_vector, user_id):
         queryVector={"float32": question_vector},
         returnMetadata=True,
         returnDistance=True,
-        # Critical isolation boundary: without this filter, any authenticated
-        # caller's query would retrieve chunks from every indexed user, since
-        # it is all one shared vector index. account_id holds whichever
-        # identifier the file was indexed under - a fixed label for the
-        # original 5 accounts, or a Google user_id for self-service users.
-        filter={"account_id": {"$eq": user_id}},
+        filter={"account_id": {"$in": account_ids}},
     )
     return resp.get("vectors", [])
 
